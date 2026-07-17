@@ -2,6 +2,14 @@ export function isPinchStart(wasPinching, isPinching) {
   return !wasPinching && isPinching;
 }
 
+export function createPuzzleSolvePlan(pieces) {
+  return pieces.map((piece) => ({
+    piece,
+    from: { row: piece.slotRow, col: piece.slotCol },
+    to: { row: piece.row, col: piece.col },
+  }));
+}
+
 export function selectTopPieceAt(pieces, x, y) {
   let topPiece = null;
 

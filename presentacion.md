@@ -17,7 +17,7 @@ Corre 100% en el navegador. No hay backend, no hay base de datos, no hay nada qu
 1. **Enmárcate.** Pones ambas manos frente a la cámara y haces un gesto de "pinch" (juntar el pulgar y el índice) con cada una. Eso define un recuadro — como si estuvieras haciendo un marco con los dedos.
 2. **Cuenta regresiva.** Mantienes el pinch un momento y arranca una cuenta de 3 segundos.
 3. **Captura.** La app toma la foto dentro de ese recuadro y la convierte automáticamente en un puzzle 3x3 con un efecto de foto vieja en blanco y negro (contraste, grano).
-4. **Arma el rompecabezas.** Con un pinch en una mano "agarras" una pieza y la arrastras a su lugar — todo con gestos, en el aire.
+4. **Arma o resuelve el rompecabezas.** Con un pinch en una mano "agarras" una pieza y la arrastras a su lugar. Para acelerar la fila, también puedes mantener dos palmas abiertas durante 1 segundo y las 9 piezas se ordenan juntas.
 5. **Guarda.** Al completar el puzzle, cierras el puño para guardarlo. La imagen se rearma y "cae" en una tira lateral, como una tira de fotomatón clásica.
 6. **Repite y descarga.** Se pueden guardar hasta 3 fotos en la tira. Al llenarla, se puede descargar como una sola imagen para llevársela.
 
@@ -29,6 +29,7 @@ Corre 100% en el navegador. No hay backend, no hay base de datos, no hay nada qu
 |---|---|
 | Pinch con ambas manos | Congela el recuadro y arranca la cuenta regresiva |
 | Pinch con una mano sobre una pieza | Arrastra esa pieza del rompecabezas |
+| Dos palmas abiertas durante 1 segundo | Ordena automáticamente las 9 piezas; todavía debes cerrar el puño para guardar |
 | Puño cerrado (sostenido) | Guarda el puzzle armado en la tira / reinicia el tablero |
 
 No hace falta tocar nada: cámara, manos, y listo.
@@ -37,7 +38,7 @@ No hace falta tocar nada: cámara, manos, y listo.
 
 ## ¿Cómo "ve" las manos?
 
-La app usa un modelo de inteligencia artificial llamado **HandLandmarker**, parte de una librería de Google llamada **MediaPipe**. Este modelo corre directamente en el navegador (no manda video a ningún servidor) y devuelve, muchas veces por segundo, la posición de 21 puntos clave de cada mano: la punta de cada dedo, los nudillos, la muñeca. Con esas coordenadas, la app calcula cosas simples como "¿el pulgar y el índice están juntos?" (pinch) o "¿los dedos están todos doblados?" (puño).
+La app usa un modelo de inteligencia artificial llamado **HandLandmarker**, parte de una librería de Google llamada **MediaPipe**. Este modelo corre directamente en el navegador (no manda video a ningún servidor) y devuelve, muchas veces por segundo, la posición de 21 puntos clave de cada mano: la punta de cada dedo, los nudillos, la muñeca. Con esas coordenadas, la app calcula cosas simples como "¿el pulgar y el índice están juntos?" (pinch), "¿los dedos están todos doblados?" (puño) o "¿las dos palmas siguen abiertas?" (resolución automática).
 
 Todo el resto — dibujar el puzzle, cortar la foto en piezas, aplicar el filtro blanco y negro, animar la tira — se hace con dibujo 2D estándar del navegador (Canvas), sin frameworks.
 

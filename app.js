@@ -4,6 +4,7 @@ import {
 } from "./assets/mediapipe/tasks-vision.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import {
+  createPuzzleSolvePlan,
   createSlotDropPlan,
   getGridSlotRect,
   getPieceDropCell,
@@ -11,6 +12,7 @@ import {
   selectTopPieceAt,
   shouldReleaseDrag,
 } from "./drag-logic.js";
+import { isOpenPalm, updateGestureHold } from "./gesture-logic.js";
 import { getExperienceMode } from "./modes.js";
 
 let cloudConfig = null;
@@ -50,6 +52,7 @@ const HAND_TRACK_MAX_DISTANCE = 0.24;
 const PINCH_TUTORIAL_KEY = "puzzlecam:pinch-tutorial-complete";
 const PINCH_TUTORIAL_HOLD_MS = 550;
 const DRAG_PINCH_GRACE_MS = 180;
+const OPEN_PALMS_HOLD_MS = 1000;
 
 const PHOTOBOOTH_CONTRAST_ALPHA = 1.3;
 const PHOTOBOOTH_BRIGHTNESS_BETA = 10;
@@ -120,6 +123,12 @@ const puzzle = {
   nextZIndex: 0,
   swapInProgress: false,
   swapAnimationFrame: null,
+  autoSolving: false,
+};
+
+const openPalmsHold = {
+  startedAt: null,
+  progress: 0,
 };
 
 const SHATTER_COLS = 6;
@@ -431,12 +440,18 @@ function renderGalleryThumb(snapshotCanvas, index) {
   galleryStrip.insertBefore(print, galleryStrip.firstChild);
 }
 
+function resetOpenPalmsHold() {
+  openPalmsHold.startedAt = null;
+  openPalmsHold.progress = 0;
+}
+
 function resetPuzzleOnly() {
   if (puzzle.swapAnimationFrame !== null) {
     cancelAnimationFrame(puzzle.swapAnimationFrame);
   }
   puzzle.swapAnimationFrame = null;
   puzzle.swapInProgress = false;
+  puzzle.autoSolving = false;
   puzzle.boardBox = null;
   puzzle.pieces = [];
   puzzle.solved = false;
@@ -449,6 +464,7 @@ function resetPuzzleOnly() {
   drag.lastPointer = null;
   drag.pinchByHand.A = false;
   drag.pinchByHand.B = false;
+  resetOpenPalmsHold();
   shatter.active = false;
   shatter.fragments = [];
   shatter.pendingCanvas = null;
@@ -949,11 +965,47 @@ function animateSlotDropPlan(plan, box, tileW, tileH) {
       puzzle.swapAnimationFrame = null;
       puzzle.swapInProgress = false;
       puzzle.solved = reconcilePlacedState(box, tileW, tileH);
+      puzzle.autoSolving = false;
       updateProgressBadge();
     }
   }
 
   puzzle.swapAnimationFrame = requestAnimationFrame(step);
+}
+
+function startAutomaticSolve() {
+  puzzle.autoSolving = true;
+  resetOpenPalmsHold();
+  animateSlotDropPlan(
+    createPuzzleSolvePlan(puzzle.pieces),
+    puzzle.boardBox,
+    puzzle.tileW,
+    puzzle.tileH
+  );
+}
+
+function updateOpenPalmsAutoSolve(trackedHands, now, interactionBusy) {
+  const bothPalmsOpen =
+    trackedHands.length === 2 &&
+    trackedHands.every((hand) => isOpenPalm(hand.landmarks));
+  const active =
+    appState === "puzzle" &&
+    !puzzle.solved &&
+    !interactionBusy &&
+    bothPalmsOpen;
+  const holdState = updateGestureHold(
+    openPalmsHold.startedAt,
+    active,
+    now,
+    OPEN_PALMS_HOLD_MS
+  );
+
+  openPalmsHold.startedAt = holdState.startedAt;
+  openPalmsHold.progress = holdState.progress;
+
+  if (holdState.triggered) startAutomaticSolve();
+
+  return { ...holdState, active };
 }
 
 function finishDrag() {
@@ -1397,6 +1449,7 @@ function processResults(result) {
     statusDot.className = puzzle.solved ? "status-dot solved" : "status-dot";
     fistHoldCounter = 0;
     freezeGate.holding = false;
+    resetOpenPalmsHold();
 
     handleMissingActiveDrag(now);
 
@@ -1421,9 +1474,11 @@ function processResults(result) {
       puzzle.solved = reconcilePlacedState(puzzle.boardBox, puzzle.tileW, puzzle.tileH);
       updateProgressBadge();
       drawBoardAndPieces();
-      statusText.textContent = puzzle.solved
-        ? "¡rompecabezas completo! cierra el puño para guardarlo"
-        : "arma el rompecabezas con pinch";
+      statusText.textContent = puzzle.autoSolving
+        ? "resolviendo automáticamente…"
+        : (puzzle.solved
+            ? "¡rompecabezas completo! cierra el puño para guardarlo"
+            : "arma con pinch o muestra dos palmas abiertas");
       return;
     }
 
@@ -1507,6 +1562,19 @@ function processResults(result) {
   }
 
   if (appState === "puzzle") {
+    const openPalmSolve = updateOpenPalmsAutoSolve(
+      trackedHands,
+      now,
+      interactionBusy
+    );
+
+    if (openPalmSolve.triggered) {
+      drawBoardAndPieces();
+      drawHandSkeletonsOverBoard(handsLandmarks, puzzle.boardBox);
+      statusText.textContent = "resolviendo automáticamente…";
+      return;
+    }
+
     const labelsPresent = new Set();
     trackedHands.forEach((hand) => {
       const { label, landmarks: lm } = hand;
@@ -1528,13 +1596,20 @@ function processResults(result) {
     drawBoardAndPieces();
     drawHandSkeletonsOverBoard(handsLandmarks, puzzle.boardBox);
 
-    statusText.textContent = puzzle.solved
-      ? (fistHoldCounter > 0
-          ? `guardando… sostén el puño (${fistHoldCounter}/${FIST_HOLD_FRAMES})`
-          : "¡rompecabezas completo! cierra el puño para guardarlo")
-      : (extraHandsIgnored > 0
-          ? "arma el rompecabezas con pinch - manos extra ignoradas"
-          : "arma el rompecabezas con pinch");
+    if (puzzle.autoSolving) {
+      statusText.textContent = "resolviendo automáticamente…";
+    } else if (puzzle.solved) {
+      statusText.textContent = fistHoldCounter > 0
+        ? `guardando… sostén el puño (${fistHoldCounter}/${FIST_HOLD_FRAMES})`
+        : "¡rompecabezas completo! cierra el puño para guardarlo";
+    } else if (openPalmSolve.active) {
+      statusText.textContent =
+        `mantén ambas palmas abiertas… ${Math.round(openPalmSolve.progress * 100)}%`;
+    } else {
+      statusText.textContent = extraHandsIgnored > 0
+        ? "arma con pinch o muestra dos palmas abiertas - manos extra ignoradas"
+        : "arma con pinch o muestra dos palmas abiertas";
+    }
   }
 }
 

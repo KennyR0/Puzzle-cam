@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createPuzzleSolvePlan,
   createSlotDropPlan,
   getGridSlotRect,
   getPieceDropCell,
@@ -9,6 +10,46 @@ import {
   selectTopPieceAt,
   shouldReleaseDrag,
 } from "../drag-logic.js";
+
+test("plans every puzzle piece toward its original slot", () => {
+  const pieces = Array.from({ length: 9 }, (_, index) => ({
+    id: index,
+    row: Math.floor(index / 3),
+    col: index % 3,
+    slotRow: Math.floor((index + 4) % 9 / 3),
+    slotCol: (index + 4) % 3,
+  }));
+
+  const plan = createPuzzleSolvePlan(pieces);
+
+  assert.equal(plan.length, 9);
+  for (const [index, entry] of plan.entries()) {
+    assert.equal(entry.piece, pieces[index]);
+    assert.deepEqual(entry.from, {
+      row: pieces[index].slotRow,
+      col: pieces[index].slotCol,
+    });
+    assert.deepEqual(entry.to, {
+      row: pieces[index].row,
+      col: pieces[index].col,
+    });
+  }
+});
+
+test("gives the automatic solve plan one unique destination per piece", () => {
+  const pieces = Array.from({ length: 9 }, (_, index) => ({
+    row: Math.floor(index / 3),
+    col: index % 3,
+    slotRow: Math.floor((8 - index) / 3),
+    slotCol: (8 - index) % 3,
+  }));
+
+  const destinations = createPuzzleSolvePlan(pieces).map(
+    ({ to }) => `${to.row}:${to.col}`
+  );
+
+  assert.equal(new Set(destinations).size, 9);
+});
 
 test("selects the visible top piece when pieces overlap", () => {
   const bottomPiece = { id: "bottom", x: 100, y: 100, w: 80, h: 80, zIndex: 2 };

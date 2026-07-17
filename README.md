@@ -50,6 +50,7 @@ Permite el acceso a la cámara cuando el navegador lo solicite.
 Puzzle/
 ├── index.html        # Punto de entrada de la app
 ├── app.js            # Lógica completa (tracking, puzzle, galería)
+├── gesture-logic.js  # Detección proporcional de palmas y tiempo de espera
 ├── css/
 │   └── styles.css    # Estilos y layout
 └── .gitignore
@@ -63,6 +64,7 @@ Puzzle/
 |---|---|
 | Ambas manos haciendo pinch | Congelar el área y comenzar cuenta regresiva |
 | Una mano haciendo pinch sobre una pieza | Arrastrar la pieza del puzzle |
+| Dos palmas abiertas durante 1 segundo | Resolver automáticamente las 9 piezas |
 | Puño cerrado (mantener) | Guardar puzzle completado / Reiniciar tablero |
 
 ---
@@ -72,7 +74,7 @@ Puzzle/
 1. Muestra ambas manos a la cámara y haz pinch para definir el recuadro de captura
 2. Mantén el pinch durante la cuenta regresiva — la foto se toma automáticamente
 3. La foto se divide en un puzzle 3x3 con filtro de fotomatón en blanco y negro
-4. Reorganiza las piezas con gestos de pinch
+4. Reorganiza las piezas con gestos de pinch o mantén dos palmas abiertas durante 1 segundo para resolverlas automáticamente
 5. Al completarlo, cierra el puño para guardar en la tira con animación de fragmentación
 6. Al completar 3 puzzles, escanea el QR para descargar la tira en tu teléfono o usa la descarga local
 
