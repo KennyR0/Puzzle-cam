@@ -59,7 +59,7 @@ Todo el resto — dibujar el puzzle, cortar la foto en piezas, aplicar el filtro
 - **Canvas 2D API** — todo el renderizado: video, puzzle, efectos, animaciones.
 - **JavaScript puro (ES Modules)** — sin React, sin Vue, sin frameworks.
 - **CSS con variables personalizadas** — para el theming visual.
-- Todo se carga por CDN; no requiere `npm install` ni compilación.
+- MediaPipe y su modelo se sirven desde archivos locales; solo el generador de QR se carga desde un CDN. No requiere `npm install` ni compilación.
 
 ---
 
@@ -72,7 +72,7 @@ El video y el reconocimiento de manos nunca salen del computador. Al completar l
 Está pensado para escritorio/laptop con cámara web. En celular el soporte es limitado por ahora.
 
 **¿Necesita internet?**
-Sí. La app descarga el modelo de IA y las librerías desde un CDN, y necesita conexión para crear el enlace temporal del QR. Si falla la red, la tira todavía puede descargarse en el computador.
+La cámara, el modelo de IA y el rompecabezas funcionan con archivos locales. Se necesita internet para cargar el generador de QR y publicar la tira temporal; si falla la red, todavía puede descargarse en el computador.
 
 **¿Puedo quedarme con la foto?**
 Sí. Al completar la tira puedes escanear el QR para descargar un JPEG en tu teléfono o guardar el PNG original desde el computador.

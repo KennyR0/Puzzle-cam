@@ -14,7 +14,7 @@ PuzzleCam captura una foto usando las manos como "marco", la convierte en un rom
 
 - **Navegador:** Chrome o Edge (recomendado), Firefox
 - **Hardware:** Cámara web
-- **Conexión a internet:** Requerida para cargar el modelo de MediaPipe (~10MB, solo la primera vez)
+- **Conexión a internet:** Requerida para generar y descargar la tira mediante QR
 - **Servidor local:** Requerido para ejecutar la app (no se puede abrir como archivo directamente)
 
 ---
@@ -87,7 +87,7 @@ La copia compartida mediante QR se almacena de forma privada en Supabase. Su enl
 - **JavaScript (ES Modules)** — sin frameworks
 - **CSS Custom Properties** — theming y layout
 
-Todas las dependencias externas se cargan por CDN. No se requiere ninguna instalación adicional.
+MediaPipe, su modelo y el runtime WASM se sirven desde `assets/mediapipe`. El generador de QR se carga con una versión fijada desde jsDelivr. No se requiere `npm install`.
 
 Para activar el QR, sigue [SUPABASE_SETUP.md](SUPABASE_SETUP.md). Sin `config.js`, la captura y la descarga local siguen funcionando y el panel muestra una opción para configurar la nube.
 
@@ -101,7 +101,7 @@ Verifica que ninguna otra aplicación (Teams, Zoom, Discord, etc.) esté usando 
 
 ### **La app no carga el modelo**
 
-Verifica tu conexión a internet. El modelo de MediaPipe (~10MB) se descarga desde `storage.googleapis.com` y el runtime desde `cdn.jsdelivr.net`. Si alguno de esos dominios está bloqueado en tu red, la app no podrá iniciar.
+MediaPipe se sirve desde los archivos locales del proyecto. Si el QR no aparece, comprueba el acceso a jsDelivr y a tu proyecto de Supabase; la descarga PNG local seguirá disponible.
 
 ### **La app muestra pantalla negra**
 
