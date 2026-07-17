@@ -4,6 +4,9 @@ import {
 } from "./assets/mediapipe/tasks-vision.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import {
+  createSlotDropPlan,
+  getGridSlotRect,
+  getPieceDropCell,
   isPinchStart,
   selectTopPieceAt,
   shouldReleaseDrag,
@@ -34,7 +37,6 @@ const FRAME_PADDING = 28;
 const FREEZE_HOLD_MS = 250;
 const COUNTDOWN_SECONDS = 3;
 const FIST_HOLD_FRAMES = 12;
-const SNAP_DISTANCE_RATIO = 0.45;
 const GRID = 3;
 const CAMERA_READY_TIMEOUT_MS = 15000;
 const LOAD_TIMEOUT_MS = 20000;
@@ -103,6 +105,8 @@ const puzzle = {
   tileW: 0,
   tileH: 0,
   nextZIndex: 0,
+  swapInProgress: false,
+  swapAnimationFrame: null,
 };
 
 const SHATTER_COLS = 6;
@@ -381,6 +385,11 @@ function renderGalleryThumb(snapshotCanvas, index) {
 }
 
 function resetPuzzleOnly() {
+  if (puzzle.swapAnimationFrame !== null) {
+    cancelAnimationFrame(puzzle.swapAnimationFrame);
+  }
+  puzzle.swapAnimationFrame = null;
+  puzzle.swapInProgress = false;
   puzzle.boardBox = null;
   puzzle.pieces = [];
   puzzle.solved = false;
@@ -779,8 +788,11 @@ function finishCountdownAndCapture(box) {
         canvas: pieceCanvas,
         w, h,
         x: 0, y: 0,
+        slotRow: null,
+        slotCol: null,
         placed: false,
         dragging: false,
+        displacing: false,
         zIndex: pieces.length + 1,
       });
     }
@@ -789,17 +801,20 @@ function finishCountdownAndCapture(box) {
   const slots = [];
   for (let row = 0; row < GRID; row++) {
     for (let col = 0; col < GRID; col++) {
-      slots.push({ x: box.x + col * tileW, y: box.y + row * tileH });
+      slots.push({ row, col, ...getGridSlotRect(row, col, box, tileW, tileH, GRID) });
     }
   }
   shuffle(slots);
 
   pieces.forEach((piece, i) => {
-    piece.x = slots[i].x;
-    piece.y = slots[i].y;
-    if (isNearOwnCell(piece, box, tileW, tileH)) {
-      snapPieceToCell(piece, box, tileW, tileH);
-    }
+    const slot = slots[i];
+    piece.x = slot.x;
+    piece.y = slot.y;
+    piece.w = slot.w;
+    piece.h = slot.h;
+    piece.slotRow = slot.row;
+    piece.slotCol = slot.col;
+    piece.placed = isPieceInCorrectSlot(piece);
   });
 
   puzzle.boardBox = box;
@@ -823,110 +838,75 @@ const drag = {
   pinchByHand: { A: false, B: false },
 };
 
-function isNearOwnCell(piece, box, tileW, tileH) {
-  const correctX = box.x + piece.col * tileW;
-  const correctY = box.y + piece.row * tileH;
-  const dx = piece.x - correctX;
-  const dy = piece.y - correctY;
-  const tolerance = Math.min(tileW, tileH) * SNAP_DISTANCE_RATIO;
-  return Math.sqrt(dx * dx + dy * dy) < tolerance;
+function isPieceInCorrectSlot(piece) {
+  return piece.slotRow === piece.row && piece.slotCol === piece.col;
 }
 
 function reconcilePlacedState(box, tileW, tileH) {
   if (!box || !puzzle.pieces.length) return false;
+  if (puzzle.swapInProgress) return puzzle.solved;
   for (const piece of puzzle.pieces) {
     if (piece.displacing || piece.dragging) continue;
-    piece.placed = isNearOwnCell(piece, box, tileW, tileH);
+    piece.placed = isPieceInCorrectSlot(piece);
   }
   return puzzle.pieces.every((p) => p.placed);
 }
 
-function snapPieceToCell(piece, box, tileW, tileH) {
-  displaceCellOccupant(piece, piece.row, piece.col, box, tileW, tileH);
-  piece.x = box.x + piece.col * tileW;
-  piece.y = box.y + piece.row * tileH;
-  piece.placed = true;
-}
+const SLOT_SWAP_ANIM_MS = 220;
 
-function displaceCellOccupant(piece, targetRow, targetCol, box, tileW, tileH) {
-  const cellX = box.x + targetCol * tileW;
-  const cellY = box.y + targetRow * tileH;
-
-  const occupant = puzzle.pieces.find((p) => {
-    if (p === piece || p.displacing) return false;
-    const cx = p.x + p.w / 2;
-    const cy = p.y + p.h / 2;
-    return (
-      cx >= cellX && cx < cellX + tileW &&
-      cy >= cellY && cy < cellY + tileH
-    );
+function animateSlotDropPlan(plan, box, tileW, tileH) {
+  const movements = plan.map(({ piece, to }) => {
+    const target = getGridSlotRect(to.row, to.col, box, tileW, tileH, GRID);
+    piece.dragging = false;
+    piece.displacing = true;
+    return {
+      piece,
+      to,
+      startX: piece.x,
+      startY: piece.y,
+      startW: piece.w,
+      startH: piece.h,
+      targetX: target.x,
+      targetY: target.y,
+      targetW: target.w,
+      targetH: target.h,
+    };
   });
-  if (!occupant) return;
-
-  if (occupant.row === targetRow && occupant.col === targetCol && occupant.placed) {
-    return;
-  }
-
-  occupant.placed = false;
-
-  const freeCells = [];
-  for (let row = 0; row < GRID; row++) {
-    for (let col = 0; col < GRID; col++) {
-      if (row === targetRow && col === targetCol) continue;
-      const cx0 = box.x + col * tileW;
-      const cy0 = box.y + row * tileH;
-      const taken = puzzle.pieces.some((p) => {
-        if (p === occupant || p === piece || p.displacing) return false;
-        const cx = p.x + p.w / 2;
-        const cy = p.y + p.h / 2;
-        return cx >= cx0 && cx < cx0 + tileW && cy >= cy0 && cy < cy0 + tileH;
-      });
-      if (!taken) freeCells.push({ row, col });
-    }
-  }
-
-  let targetSlot;
-  if (freeCells.length > 0) {
-    targetSlot = freeCells[Math.floor(Math.random() * freeCells.length)];
-  } else {
-    targetSlot = { row: occupant.row, col: occupant.col };
-  }
-
-  const jitterX = (Math.random() - 0.5) * tileW * 0.5;
-  const jitterY = (Math.random() - 0.5) * tileH * 0.5;
-  const targetX = box.x + targetSlot.col * tileW + jitterX;
-  const targetY = box.y + targetSlot.row * tileH + jitterY;
-
-  animateDisplacement(occupant, targetX, targetY, box);
-}
-
-const DISPLACE_ANIM_MS = 220;
-
-function animateDisplacement(piece, targetX, targetY, box) {
-  const startX = piece.x;
-  const startY = piece.y;
   const startedAt = performance.now();
-
-  piece.displacing = true;
+  puzzle.swapInProgress = true;
 
   function step() {
-    const t = Math.min(1, (performance.now() - startedAt) / DISPLACE_ANIM_MS);
+    const t = Math.min(1, (performance.now() - startedAt) / SLOT_SWAP_ANIM_MS);
     const eased = 1 - Math.pow(1 - t, 3);
 
-    piece.x = startX + (targetX - startX) * eased;
-    piece.y = startY + (targetY - startY) * eased;
+    for (const movement of movements) {
+      movement.piece.x = movement.startX + (movement.targetX - movement.startX) * eased;
+      movement.piece.y = movement.startY + (movement.targetY - movement.startY) * eased;
+      movement.piece.w = movement.startW + (movement.targetW - movement.startW) * eased;
+      movement.piece.h = movement.startH + (movement.targetH - movement.startH) * eased;
+    }
 
     if (t < 1) {
-      requestAnimationFrame(step);
+      puzzle.swapAnimationFrame = requestAnimationFrame(step);
     } else {
-      piece.x = targetX;
-      piece.y = targetY;
-      piece.displacing = false;
-      clampPieceToBoard(piece);
+      for (const movement of movements) {
+        movement.piece.x = movement.targetX;
+        movement.piece.y = movement.targetY;
+        movement.piece.w = movement.targetW;
+        movement.piece.h = movement.targetH;
+        movement.piece.slotRow = movement.to.row;
+        movement.piece.slotCol = movement.to.col;
+        movement.piece.displacing = false;
+        movement.piece.placed = isPieceInCorrectSlot(movement.piece);
+      }
+      puzzle.swapAnimationFrame = null;
+      puzzle.swapInProgress = false;
+      puzzle.solved = reconcilePlacedState(box, tileW, tileH);
+      updateProgressBadge();
     }
   }
 
-  requestAnimationFrame(step);
+  puzzle.swapAnimationFrame = requestAnimationFrame(step);
 }
 
 function finishDrag() {
@@ -934,35 +914,22 @@ function finishDrag() {
 
   const piece = drag.piece;
   piece.dragging = false;
-  if (isNearOwnCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH)) {
-    snapPieceToCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH);
-  } else {
-    clampPieceToBoard(piece);
-    const box = puzzle.boardBox;
-    const cx = piece.x + piece.w / 2;
-    const cy = piece.y + piece.h / 2;
-    const dropCol = Math.min(
-      GRID - 1,
-      Math.max(0, Math.floor((cx - box.x) / puzzle.tileW))
-    );
-    const dropRow = Math.min(
-      GRID - 1,
-      Math.max(0, Math.floor((cy - box.y) / puzzle.tileH))
-    );
-    displaceCellOccupant(piece, dropRow, dropCol, box, puzzle.tileW, puzzle.tileH);
-  }
+  clampPieceToBoard(piece);
+  const box = puzzle.boardBox;
+  const target = getPieceDropCell(piece, box, puzzle.tileW, puzzle.tileH, GRID);
+  const dropPlan = createSlotDropPlan(puzzle.pieces, piece, target.row, target.col);
 
   drag.activeHand = null;
   drag.piece = null;
   drag.lastPinchAt = 0;
   drag.lastPointer = null;
-  puzzle.solved = reconcilePlacedState(puzzle.boardBox, puzzle.tileW, puzzle.tileH);
-  updateProgressBadge();
+  animateSlotDropPlan(dropPlan, box, puzzle.tileW, puzzle.tileH);
 }
 
 function handleDragForHand(handLabel, pinching, indexPx, now) {
   const wasPinching = drag.pinchByHand[handLabel] === true;
   drag.pinchByHand[handLabel] = pinching;
+  if (puzzle.swapInProgress) return;
 
   if (drag.piece) {
     if (drag.activeHand !== handLabel) return;
@@ -1420,7 +1387,8 @@ function processResults(result) {
 
   const anyFist = trackedHands.some((hand) => isFist(hand.landmarks));
   const draggingNow = drag.activeHand !== null && drag.piece !== null;
-  if (anyFist && !draggingNow && appState !== "tracking") {
+  const interactionBusy = draggingNow || puzzle.swapInProgress;
+  if (anyFist && !interactionBusy && appState !== "tracking") {
     fistHoldCounter++;
     if (fistHoldCounter >= FIST_HOLD_FRAMES) {
       fistHoldCounter = 0;

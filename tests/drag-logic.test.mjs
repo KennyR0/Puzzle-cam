@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createSlotDropPlan,
+  getGridSlotRect,
+  getPieceDropCell,
   isPinchStart,
   selectTopPieceAt,
   shouldReleaseDrag,
@@ -29,4 +32,94 @@ test("starts a drag only when pinch changes from open to closed", () => {
   assert.equal(isPinchStart(false, true), true);
   assert.equal(isPinchStart(true, true), false);
   assert.equal(isPinchStart(true, false), false);
+});
+
+test("calculates the drop cell from the piece center", () => {
+  const board = { x: 100, y: 50 };
+  const piece = { x: 205, y: 155, w: 90, h: 90 };
+
+  assert.deepEqual(getPieceDropCell(piece, board, 100, 100, 3), { row: 1, col: 1 });
+});
+
+test("clamps a drop cell to the board limits", () => {
+  const board = { x: 100, y: 50 };
+
+  assert.deepEqual(
+    getPieceDropCell({ x: 20, y: -40, w: 80, h: 80 }, board, 100, 100, 3),
+    { row: 0, col: 0 }
+  );
+  assert.deepEqual(
+    getPieceDropCell({ x: 450, y: 400, w: 80, h: 80 }, board, 100, 100, 3),
+    { row: 2, col: 2 }
+  );
+});
+
+test("gives the last row and column the board remainder without overlap", () => {
+  const board = { x: 10, y: 20, width: 302, height: 305 };
+
+  assert.deepEqual(getGridSlotRect(0, 0, board, 100, 101, 3), {
+    x: 10,
+    y: 20,
+    w: 100,
+    h: 101,
+  });
+  assert.deepEqual(getGridSlotRect(2, 2, board, 100, 101, 3), {
+    x: 210,
+    y: 222,
+    w: 102,
+    h: 103,
+  });
+});
+
+test("plans an occupied-cell drop as a slot swap", () => {
+  const dragged = { id: "dragged", slotRow: 0, slotCol: 0 };
+  const occupant = { id: "occupant", slotRow: 1, slotCol: 2 };
+  const pieces = [dragged, occupant];
+
+  assert.deepEqual(createSlotDropPlan(pieces, dragged, 1, 2), [
+    {
+      piece: dragged,
+      from: { row: 0, col: 0 },
+      to: { row: 1, col: 2 },
+    },
+    {
+      piece: occupant,
+      from: { row: 1, col: 2 },
+      to: { row: 0, col: 0 },
+    },
+  ]);
+});
+
+test("keeps every other piece unchanged when dropped in its current cell", () => {
+  const dragged = { id: "dragged", slotRow: 2, slotCol: 1 };
+  const neighbor = { id: "neighbor", slotRow: 2, slotCol: 2 };
+
+  assert.deepEqual(createSlotDropPlan([dragged, neighbor], dragged, 2, 1), [
+    {
+      piece: dragged,
+      from: { row: 2, col: 1 },
+      to: { row: 2, col: 1 },
+    },
+  ]);
+});
+
+test("a slot swap preserves unique cells for all nine pieces", () => {
+  const pieces = Array.from({ length: 9 }, (_, index) => ({
+    id: index,
+    slotRow: Math.floor(index / 3),
+    slotCol: index % 3,
+  }));
+  const dragged = pieces[0];
+  const plan = createSlotDropPlan(pieces, dragged, 2, 2);
+  const resultingPieces = pieces.map((piece) => {
+    const assignment = plan.find((entry) => entry.piece === piece);
+    return assignment
+      ? { ...piece, slotRow: assignment.to.row, slotCol: assignment.to.col }
+      : piece;
+  });
+  const occupiedCells = new Set(
+    resultingPieces.map((piece) => `${piece.slotRow}:${piece.slotCol}`)
+  );
+
+  assert.equal(occupiedCells.size, 9);
 });
