@@ -1,7 +1,12 @@
 import {
   FilesetResolver,
   HandLandmarker,
-} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+} from "./assets/mediapipe/tasks-vision.js";
+import {
+  isPinchStart,
+  selectTopPieceAt,
+  shouldReleaseDrag,
+} from "./drag-logic.js";
 
 const LM = {
   WRIST: 0,
@@ -23,13 +28,17 @@ const COUNTDOWN_SECONDS = 3;
 const FIST_HOLD_FRAMES = 12;
 const SNAP_DISTANCE_RATIO = 0.45;
 const GRID = 3;
+const CAMERA_READY_TIMEOUT_MS = 15000;
 const LOAD_TIMEOUT_MS = 20000;
+const MEDIAPIPE_WASM_ROOT = "./assets/mediapipe";
+const HAND_LANDMARKER_MODEL_PATH = "./assets/mediapipe/hand_landmarker.task";
 const MAX_DETECTED_HANDS = 6;
 const MAX_PLAYABLE_HANDS = 2;
 const HAND_TRACK_MEMORY_MS = 650;
 const HAND_TRACK_MAX_DISTANCE = 0.24;
 const PINCH_TUTORIAL_KEY = "puzzlecam:pinch-tutorial-complete";
 const PINCH_TUTORIAL_HOLD_MS = 550;
+const DRAG_PINCH_GRACE_MS = 180;
 
 const PHOTOBOOTH_CONTRAST_ALPHA = 1.3;
 const PHOTOBOOTH_BRIGHTNESS_BETA = 10;
@@ -76,6 +85,7 @@ const puzzle = {
   solved: false,
   tileW: 0,
   tileH: 0,
+  nextZIndex: 0,
 };
 
 const SHATTER_COLS = 6;
@@ -212,6 +222,10 @@ function resetPuzzleOnly() {
   countdown.active = false;
   drag.activeHand = null;
   drag.piece = null;
+  drag.lastPinchAt = 0;
+  drag.lastPointer = null;
+  drag.pinchByHand.A = false;
+  drag.pinchByHand.B = false;
   shatter.active = false;
   shatter.fragments = [];
   shatter.pendingCanvas = null;
@@ -251,14 +265,23 @@ async function initWebcam() {
     video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
     audio: false,
   });
+  const metadataReady = new Promise((resolve) => {
+    videoEl.addEventListener("loadedmetadata", resolve, { once: true });
+  });
   videoEl.srcObject = stream;
 
-  await new Promise((resolve) => {
-    videoEl.onloadedmetadata = () => {
-      videoEl.play();
-      resolve();
-    };
-  });
+  try {
+    await withTimeout(
+      metadataReady,
+      CAMERA_READY_TIMEOUT_MS,
+      "La webcam no envió imagen a tiempo. Verifica que no esté siendo usada por otra aplicación y pulsa reintentar."
+    );
+    await videoEl.play();
+  } catch (err) {
+    stream.getTracks().forEach((track) => track.stop());
+    videoEl.srcObject = null;
+    throw err;
+  }
 
   canvas.width = videoEl.videoWidth;
   canvas.height = videoEl.videoHeight;
@@ -273,63 +296,43 @@ function withTimeout(promise, ms, timeoutMessage) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+async function setLoaderStage(message) {
+  loaderText.textContent = message;
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+}
+
 async function initHandLandmarker() {
   let vision;
   try {
+    await setLoaderStage("cargando runtime MediaPipe…");
     vision = await withTimeout(
       FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        MEDIAPIPE_WASM_ROOT
       ),
       LOAD_TIMEOUT_MS,
-      "Tiempo de espera agotado cargando el runtime de MediaPipe (WASM). Revisa tu conexión a internet o si cdn.jsdelivr.net está bloqueado."
+      "Tiempo de espera agotado cargando el runtime de MediaPipe (WASM). Comprueba los archivos locales de assets/mediapipe."
     );
   } catch (err) {
     throw err;
   }
 
-  try {
-    const handLandmarker = await withTimeout(
-      HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath:
-            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-          delegate: "GPU",
-        },
-        runningMode: "video",
-        numHands: MAX_DETECTED_HANDS,
-        minHandDetectionConfidence: 0.6,
-        minHandPresenceConfidence: 0.6,
-        minTrackingConfidence: 0.6,
-      }),
-      LOAD_TIMEOUT_MS,
-      "Tiempo de espera agotado descargando el modelo HandLandmarker (~10MB) con GPU."
-    );
-    return handLandmarker;
-  } catch (gpuErr) {
-    console.warn("[PuzzleCam] Falló con delegate GPU, reintentando con CPU…", gpuErr);
-  }
-
-  try {
-    const handLandmarker = await withTimeout(
-      HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath:
-            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-          delegate: "CPU",
-        },
-        runningMode: "video",
-        numHands: MAX_DETECTED_HANDS,
-        minHandDetectionConfidence: 0.6,
-        minHandPresenceConfidence: 0.6,
-        minTrackingConfidence: 0.6,
-      }),
-      LOAD_TIMEOUT_MS,
-      "Tiempo de espera agotado descargando el modelo HandLandmarker (~10MB) incluso con CPU. Revisa tu conexión o si storage.googleapis.com está bloqueado en tu red."
-    );
-    return handLandmarker;
-  } catch (cpuErr) {
-    throw cpuErr;
-  }
+  await setLoaderStage("creando detector de manos…");
+  return withTimeout(
+    HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath:
+          HAND_LANDMARKER_MODEL_PATH,
+        delegate: "CPU",
+      },
+      runningMode: "video",
+      numHands: MAX_DETECTED_HANDS,
+      minHandDetectionConfidence: 0.6,
+      minHandPresenceConfidence: 0.6,
+      minTrackingConfidence: 0.6,
+    }),
+    LOAD_TIMEOUT_MS,
+    "Tiempo de espera agotado creando HandLandmarker. Comprueba el modelo local assets/mediapipe/hand_landmarker.task."
+  );
 }
 
 function dist2D(a, b) {
@@ -611,6 +614,7 @@ function finishCountdownAndCapture(box) {
         x: 0, y: 0,
         placed: false,
         dragging: false,
+        zIndex: pieces.length + 1,
       });
     }
   }
@@ -635,6 +639,7 @@ function finishCountdownAndCapture(box) {
   puzzle.pieces = pieces;
   puzzle.tileW = tileW;
   puzzle.tileH = tileH;
+  puzzle.nextZIndex = pieces.length;
   puzzle.solved = pieces.every((p) => p.placed);
   appState = "puzzle";
   fistHoldCounter = 0;
@@ -646,6 +651,9 @@ const drag = {
   piece: null,
   offsetX: 0,
   offsetY: 0,
+  lastPinchAt: 0,
+  lastPointer: null,
+  pinchByHand: { A: false, B: false },
 };
 
 function isNearOwnCell(piece, box, tileW, tileH) {
@@ -754,64 +762,75 @@ function animateDisplacement(piece, targetX, targetY, box) {
   requestAnimationFrame(step);
 }
 
-function findNearestPiece(px, py) {
-  let best = null;
-  let bestDist = Infinity;
-  for (const piece of puzzle.pieces) {
-    if (piece.displacing) continue;
+function finishDrag() {
+  if (!drag.piece) return;
+
+  const piece = drag.piece;
+  piece.dragging = false;
+  if (isNearOwnCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH)) {
+    snapPieceToCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH);
+  } else {
+    clampPieceToBoard(piece);
+    const box = puzzle.boardBox;
     const cx = piece.x + piece.w / 2;
     const cy = piece.y + piece.h / 2;
-    const d = Math.hypot(px - cx, py - cy);
-    if (d < Math.max(piece.w, piece.h) * 0.75 && d < bestDist) {
-      best = piece;
-      bestDist = d;
-    }
+    const dropCol = Math.min(
+      GRID - 1,
+      Math.max(0, Math.floor((cx - box.x) / puzzle.tileW))
+    );
+    const dropRow = Math.min(
+      GRID - 1,
+      Math.max(0, Math.floor((cy - box.y) / puzzle.tileH))
+    );
+    displaceCellOccupant(piece, dropRow, dropCol, box, puzzle.tileW, puzzle.tileH);
   }
-  return best;
+
+  drag.activeHand = null;
+  drag.piece = null;
+  drag.lastPinchAt = 0;
+  drag.lastPointer = null;
+  puzzle.solved = reconcilePlacedState(puzzle.boardBox, puzzle.tileW, puzzle.tileH);
+  updateProgressBadge();
 }
 
-function handleDragForHand(handLabel, pinching, indexPx) {
-  if (pinching) {
-    if (drag.activeHand === null) {
-      const candidate = findNearestPiece(indexPx.x, indexPx.y);
-      if (candidate) {
-        drag.activeHand = handLabel;
-        drag.piece = candidate;
-        drag.offsetX = indexPx.x - candidate.x;
-        drag.offsetY = indexPx.y - candidate.y;
-        candidate.dragging = true;
-        candidate.placed = false;
-      }
-    } else if (drag.activeHand === handLabel && drag.piece) {
+function handleDragForHand(handLabel, pinching, indexPx, now) {
+  const wasPinching = drag.pinchByHand[handLabel] === true;
+  drag.pinchByHand[handLabel] = pinching;
+
+  if (drag.piece) {
+    if (drag.activeHand !== handLabel) return;
+
+    if (pinching) {
+      drag.lastPinchAt = now;
+      drag.lastPointer = indexPx;
       drag.piece.x = indexPx.x - drag.offsetX;
       drag.piece.y = indexPx.y - drag.offsetY;
+    } else if (shouldReleaseDrag(drag.lastPinchAt, now, DRAG_PINCH_GRACE_MS)) {
+      finishDrag();
     }
-  } else {
-    if (drag.activeHand === handLabel && drag.piece) {
-      const piece = drag.piece;
-      piece.dragging = false;
-      if (isNearOwnCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH)) {
-        snapPieceToCell(piece, puzzle.boardBox, puzzle.tileW, puzzle.tileH);
-      } else {
-        clampPieceToBoard(piece);
-        const box = puzzle.boardBox;
-        const cx = piece.x + piece.w / 2;
-        const cy = piece.y + piece.h / 2;
-        const dropCol = Math.min(
-          GRID - 1,
-          Math.max(0, Math.floor((cx - box.x) / puzzle.tileW))
-        );
-        const dropRow = Math.min(
-          GRID - 1,
-          Math.max(0, Math.floor((cy - box.y) / puzzle.tileH))
-        );
-        displaceCellOccupant(piece, dropRow, dropCol, box, puzzle.tileW, puzzle.tileH);
-      }
-      drag.activeHand = null;
-      drag.piece = null;
-      puzzle.solved = reconcilePlacedState(puzzle.boardBox, puzzle.tileW, puzzle.tileH);
-      updateProgressBadge();
-    }
+    return;
+  }
+
+  if (!isPinchStart(wasPinching, pinching)) return;
+
+  const candidate = selectTopPieceAt(puzzle.pieces, indexPx.x, indexPx.y);
+  if (!candidate) return;
+
+  drag.activeHand = handLabel;
+  drag.piece = candidate;
+  drag.offsetX = indexPx.x - candidate.x;
+  drag.offsetY = indexPx.y - candidate.y;
+  drag.lastPinchAt = now;
+  drag.lastPointer = indexPx;
+  candidate.dragging = true;
+  candidate.placed = false;
+  candidate.zIndex = ++puzzle.nextZIndex;
+}
+
+function handleMissingActiveDrag(now) {
+  if (!drag.activeHand || !drag.piece) return;
+  if (shouldReleaseDrag(drag.lastPinchAt, now, DRAG_PINCH_GRACE_MS)) {
+    finishDrag();
   }
 }
 
@@ -844,7 +863,7 @@ function drawBoardAndPieces() {
   }
   ctx.restore();
 
-  const sorted = [...puzzle.pieces].sort((a, b) => (a.dragging ? 1 : 0) - (b.dragging ? 1 : 0));
+  const sorted = [...puzzle.pieces].sort((a, b) => a.zIndex - b.zIndex);
 
   for (const piece of sorted) {
     ctx.save();
@@ -853,7 +872,9 @@ function drawBoardAndPieces() {
       ctx.shadowBlur = 14;
     }
     ctx.drawImage(piece.canvas, piece.x, piece.y, piece.w, piece.h);
-    ctx.strokeStyle = piece.placed ? "#5fae6e" : "rgba(234,229,214,0.5)";
+    ctx.strokeStyle = piece.dragging
+      ? "#f5c518"
+      : (piece.placed ? "#5fae6e" : "rgba(234,229,214,0.5)");
     ctx.lineWidth = piece.dragging ? 3 : 1.5;
     ctx.strokeRect(piece.x, piece.y, piece.w, piece.h);
     ctx.restore();
@@ -1172,6 +1193,8 @@ function handlePinchTutorial(trackedHands, rawHandCount) {
 }
 
 function processResults(result) {
+  const now = performance.now();
+
   if (appState === "shattering") {
     updateAndDrawShatter();
     statusText.textContent = "guardando…";
@@ -1194,9 +1217,7 @@ function processResults(result) {
     fistHoldCounter = 0;
     freezeGate.holding = false;
 
-    if (drag.activeHand && drag.piece) {
-      handleDragForHand(drag.activeHand, false, { x: drag.piece.x, y: drag.piece.y });
-    }
+    handleMissingActiveDrag(now);
 
     if (appState === "tracking") {
       const sinceLastSeen = performance.now() - lastSeenFrame.at;
@@ -1310,11 +1331,11 @@ function processResults(result) {
       labelsPresent.add(label);
       const pinching = isPinching(lm);
       const indexPx = toPixel(mirrorLandmarkX(lm[LM.INDEX_TIP]));
-      handleDragForHand(label, pinching, indexPx);
+      handleDragForHand(label, pinching, indexPx, now);
     });
 
-    if (drag.activeHand && !labelsPresent.has(drag.activeHand) && drag.piece) {
-      handleDragForHand(drag.activeHand, false, { x: drag.piece.x, y: drag.piece.y });
+    if (drag.activeHand && !labelsPresent.has(drag.activeHand)) {
+      handleMissingActiveDrag(now);
     }
 
     if (!drag.piece) {
@@ -1359,7 +1380,7 @@ function showLoaderError(message) {
 function resetLoaderUI() {
   loadingOverlay.classList.remove("hidden");
   loaderText.style.color = "";
-  loaderText.textContent = "cargando modelo HandLandmarker…";
+  loaderText.textContent = "activando cámara…";
   loaderRetry.classList.add("hidden");
   errorBanner.style.display = "none";
 }
