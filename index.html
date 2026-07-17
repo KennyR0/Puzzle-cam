@@ -10,6 +10,17 @@
 <body>
 
 <div id="app">
+  <section id="experienceSelector" class="experience-selector" aria-labelledby="experienceTitle">
+    <div class="experience-selector__panel">
+      <div class="brand experience-selector__brand">PUZZLE·CAM</div>
+      <h1 id="experienceTitle">Elige tu experiencia</h1>
+      <p>Arma cada rompecabezas con tus manos y llévate el resultado.</p>
+      <div class="experience-options">
+        <button type="button" class="experience-option" data-mode="strip"><strong>Tira de 3</strong><span>Tres rompecabezas, una tira final</span></button>
+        <button type="button" class="experience-option" data-mode="single"><strong>Foto rápida</strong><span>Un rompecabezas, una descarga</span></button>
+      </div>
+    </div>
+  </section>
 
   <div id="stage">
     <video id="webcam" playsinline autoplay muted></video>
@@ -45,7 +56,7 @@
       </div>
     </div>
 
-    <div id="loadingOverlay">
+    <div id="loadingOverlay" class="hidden">
       <div class="loader-text" id="loaderText">cargando modelo HandLandmarker…</div>
       <div class="loader-bar"></div>
       <button type="button" id="loaderRetry" class="loader-retry hidden">reintentar</button>
@@ -56,11 +67,11 @@
 
   <aside id="gallery">
     <div class="gallery-head">
-      <span class="gallery-title">Tira</span>
+      <span class="gallery-title" id="galleryTitle">Tira de 3</span>
       <span class="gallery-count" id="galleryCount">0 / 3</span>
     </div>
 
-    <p class="gallery-privacy">
+    <p class="gallery-privacy" id="galleryPrivacy">
       Al completar 3 fotos, la tira se sube temporalmente para que puedas descargarla. Se elimina en 24 horas.
     </p>
 
@@ -78,7 +89,7 @@
       <div id="shareReady" class="share-state hidden">
         <strong>Escanea para descargar</strong>
         <div class="qr-frame">
-          <canvas id="qrCanvas" aria-label="Código QR para descargar la tira"></canvas>
+          <canvas id="qrSideCanvas" aria-label="Código QR para descargar"></canvas>
         </div>
         <span>El enlace funciona durante 24 horas.</span>
       </div>
@@ -90,7 +101,7 @@
       </div>
 
       <div class="share-expiry">
-        Nueva tira automática en <strong id="shareCountdown">05:00</strong>
+        Nueva sesión automática en <strong id="shareCountdown">04:00</strong>
       </div>
     </section>
 
@@ -101,11 +112,19 @@
     </div>
 
     <div class="gallery-actions">
-      <button type="button" id="downloadStripBtn" class="gallery-action-btn" disabled>descargar aquí</button>
-      <button type="button" id="newStripBtn" class="gallery-action-btn gallery-action-btn--primary hidden">nueva tira</button>
+      <button type="button" id="downloadStripBtn" class="gallery-action-btn" disabled>descargar tira</button>
+      <button type="button" id="newStripBtn" class="gallery-action-btn gallery-action-btn--primary hidden">nueva sesión</button>
       <button type="button" id="resetAllBtn" class="gallery-action-btn gallery-action-btn--danger">reiniciar todo</button>
     </div>
   </aside>
+
+  <section id="qrOverlay" class="qr-overlay hidden" aria-live="polite" aria-hidden="true">
+    <div class="qr-overlay__panel">
+      <div id="qrOverlayLoading" class="qr-overlay__state"><span class="share-spinner" aria-hidden="true"></span><h2>Preparando tu QR…</h2><p>Estamos subiendo tu imagen de forma temporal.</p></div>
+      <div id="qrOverlayReady" class="qr-overlay__state hidden"><h2>Escanea para descargar</h2><div class="qr-overlay__frame"><canvas id="qrCenterCanvas" aria-label="Código QR para descargar"></canvas></div><p>Abre la cámara de tu teléfono y apunta al código.<br>El enlace funciona durante 24 horas.</p></div>
+      <div id="qrOverlayError" class="qr-overlay__state qr-overlay__state--error hidden"><h2>No pudimos crear el QR</h2><p id="qrOverlayErrorText">Revisa la conexión e inténtalo de nuevo.</p><button type="button" id="retryOverlayShareBtn" class="share-inline-btn">reintentar</button></div>
+    </div>
+  </section>
 
 </div>
 
