@@ -5,6 +5,7 @@ const BUCKET = "photo-strips";
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const LINK_LIFETIME_SECONDS = 24 * 60 * 60;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DOWNLOAD_PREFIXES = { strip: "puzzlecam-tira", single: "puzzlecam-foto" } as const;
 
 function json(request: Request, body: unknown, status = 200) {
   return Response.json(body, { status, headers: corsHeaders(request) });
@@ -28,10 +29,14 @@ Deno.serve(async (request) => {
   try {
     const form = await request.formData();
     const stripId = form.get("strip_id");
+    const mode = form.get("mode");
     const file = form.get("file");
 
     if (typeof stripId !== "string" || !UUID_PATTERN.test(stripId)) {
       return json(request, { error: "Identificador de tira inválido." }, 400);
+    }
+    if (typeof mode !== "string" || !(mode in DOWNLOAD_PREFIXES)) {
+      return json(request, { error: "Modo de experiencia inválido." }, 400);
     }
     if (!(file instanceof File) || file.type !== "image/jpeg") {
       return json(request, { error: "La tira debe enviarse como JPEG." }, 400);
@@ -54,7 +59,7 @@ Deno.serve(async (request) => {
       if (!exists) throw uploadError;
     }
 
-    const downloadName = `puzzlecam-tira-${stripId.slice(0, 8)}.jpg`;
+    const downloadName = `${DOWNLOAD_PREFIXES[mode as keyof typeof DOWNLOAD_PREFIXES]}-${stripId.slice(0, 8)}.jpg`;
     const { data, error: signedUrlError } = await supabase.storage
       .from(BUCKET)
       .createSignedUrl(objectPath, LINK_LIFETIME_SECONDS, { download: downloadName });
