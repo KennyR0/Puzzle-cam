@@ -27,7 +27,10 @@
     <canvas id="sceneCanvas"></canvas>
 
     <div class="hud-top">
-      <div class="brand">PUZZLE·CAM <small>hand-frame capture</small></div>
+      <div class="hud-brand">
+        <img class="hud-brand__logo" src="./clubia.webp" alt="Club ULEAM IA" />
+        <div class="brand">PUZZLE·CAM <small>hand-frame capture</small></div>
+      </div>
       <div class="status-pill">
         <span id="statusDot" class="status-dot"></span>
         <span id="statusText">iniciando cámara…</span>
@@ -121,7 +124,7 @@
   <section id="qrOverlay" class="qr-overlay hidden" aria-live="polite" aria-hidden="true">
     <div class="qr-overlay__panel">
       <div id="qrOverlayLoading" class="qr-overlay__state"><span class="share-spinner" aria-hidden="true"></span><h2>Preparando tu QR…</h2><p>Estamos subiendo tu imagen de forma temporal.</p></div>
-      <div id="qrOverlayReady" class="qr-overlay__state hidden"><h2>Escanea para descargar</h2><div class="qr-overlay__frame"><canvas id="qrCenterCanvas" aria-label="Código QR para descargar"></canvas></div><p>Abre la cámara de tu teléfono y apunta al código.<br>El enlace funciona durante 24 horas.</p></div>
+      <div id="qrOverlayReady" class="qr-overlay__state hidden"><button type="button" id="closeQrOverlayBtn" class="qr-overlay__close" aria-label="Cerrar QR central y mostrarlo en la barra lateral">×</button><h2>Escanea para descargar</h2><div class="qr-overlay__frame"><canvas id="qrCenterCanvas" aria-label="Código QR para descargar"></canvas></div><p>Abre la cámara de tu teléfono y apunta al código.<br>El enlace funciona durante 24 horas.</p></div>
       <div id="qrOverlayError" class="qr-overlay__state qr-overlay__state--error hidden"><h2>No pudimos crear el QR</h2><p id="qrOverlayErrorText">Revisa la conexión e inténtalo de nuevo.</p><button type="button" id="retryOverlayShareBtn" class="share-inline-btn">reintentar</button></div>
     </div>
   </section>

@@ -106,6 +106,7 @@ const qrOverlayReady = document.getElementById("qrOverlayReady");
 const qrOverlayError = document.getElementById("qrOverlayError");
 const qrOverlayErrorText = document.getElementById("qrOverlayErrorText");
 const retryOverlayShareBtn = document.getElementById("retryOverlayShareBtn");
+const closeQrOverlayBtn = document.getElementById("closeQrOverlayBtn");
 const gallery = document.getElementById("gallery");
 
 let appState = "tracking";
@@ -144,6 +145,7 @@ let shareAbortController = null;
 let activeMode = null;
 let hasBooted = false;
 let renderLoopStarted = false;
+let centralQrDismissed = false;
 
 function addToGallery(snapshotCanvas) {
   if (!activeMode || galleryEntries.length >= activeMode.targetPhotos) return;
@@ -280,7 +282,7 @@ function formatCountdown(milliseconds) {
 function updateShareCountdown() {
   const remaining = shareDeadline - Date.now();
   if (remaining <= 0) return resetToSelector();
-  const centralPhase = remaining > SHARE_RESET_MS - SHARE_CENTER_MS;
+  const centralPhase = !centralQrDismissed && remaining > SHARE_RESET_MS - SHARE_CENTER_MS;
   qrOverlay?.classList.toggle("hidden", !centralPhase);
   qrOverlay?.setAttribute("aria-hidden", String(!centralPhase));
   sharePanel?.classList.toggle("visible", !centralPhase);
@@ -303,6 +305,7 @@ function stopShareFlow() {
   activeShareId = null;
   shareAbortController?.abort();
   shareAbortController = null;
+  centralQrDismissed = false;
   sharePanel?.classList.remove("visible");
   sharePanel?.setAttribute("aria-hidden", "true");
   qrOverlay?.classList.add("hidden");
@@ -357,7 +360,7 @@ async function shareCurrentStrip(shareId = activeShareId) {
     const result = await uploadCurrentStrip(shareId);
     if (shareId !== activeShareId) return;
     await Promise.all([QRCode.toCanvas(qrCenterCanvas, result.downloadUrl, {
-      width: 460,
+      width: 360,
       margin: 2,
       errorCorrectionLevel: "M",
       color: { dark: "#1c1a16", light: "#ffffff" },
@@ -378,6 +381,7 @@ async function shareCurrentStrip(shareId = activeShareId) {
 }
 
 function beginShareFlow() {
+  centralQrDismissed = false;
   activeShareId = crypto.randomUUID();
   qrOverlay?.classList.remove("hidden");
   qrOverlay?.setAttribute("aria-hidden", "false");
@@ -1624,6 +1628,13 @@ if (retryShareBtn) {
 }
 if (retryOverlayShareBtn) {
   retryOverlayShareBtn.addEventListener("click", () => shareCurrentStrip());
+}
+if (closeQrOverlayBtn) {
+  closeQrOverlayBtn.addEventListener("click", () => {
+    if (!shareDeadline) return;
+    centralQrDismissed = true;
+    updateShareCountdown();
+  });
 }
 
 if (newStripBtn) {
