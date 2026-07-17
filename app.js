@@ -11,6 +11,7 @@ import {
   selectTopPieceAt,
   shouldReleaseDrag,
 } from "./drag-logic.js";
+import { getExperienceMode } from "./modes.js";
 
 let cloudConfig = null;
 try {
@@ -79,6 +80,9 @@ const pinchTutorial = document.getElementById("pinchTutorial");
 const pinchTutorialMeter = document.getElementById("pinchTutorialMeter");
 const pinchTutorialStatus = document.getElementById("pinchTutorialStatus");
 const pinchTutorialSkip = document.getElementById("pinchTutorialSkip");
+const experienceSelector = document.getElementById("experienceSelector");
+const galleryTitle = document.getElementById("galleryTitle");
+const galleryPrivacy = document.getElementById("galleryPrivacy");
 
 const galleryStrip = document.getElementById("galleryStrip");
 const galleryEmpty = document.getElementById("galleryEmpty");
@@ -94,7 +98,15 @@ const shareErrorText = document.getElementById("shareErrorText");
 const shareCountdown = document.getElementById("shareCountdown");
 const retryShareBtn = document.getElementById("retryShareBtn");
 const newStripBtn = document.getElementById("newStripBtn");
-const qrCanvas = document.getElementById("qrCanvas");
+const qrSideCanvas = document.getElementById("qrSideCanvas");
+const qrCenterCanvas = document.getElementById("qrCenterCanvas");
+const qrOverlay = document.getElementById("qrOverlay");
+const qrOverlayLoading = document.getElementById("qrOverlayLoading");
+const qrOverlayReady = document.getElementById("qrOverlayReady");
+const qrOverlayError = document.getElementById("qrOverlayError");
+const qrOverlayErrorText = document.getElementById("qrOverlayErrorText");
+const retryOverlayShareBtn = document.getElementById("retryOverlayShareBtn");
+const gallery = document.getElementById("gallery");
 
 let appState = "tracking";
 
@@ -119,9 +131,9 @@ const shatter = {
   pendingCanvas: null,
 };
 
-const STRIP_MAX_PHOTOS = 3;
 const galleryEntries = [];
 const SHARE_RESET_MS = 5 * 60 * 1000;
+const SHARE_CENTER_MS = 60 * 1000;
 const CLOUD_MAX_WIDTH = 1200;
 const CLOUD_JPEG_QUALITY = 0.88;
 
@@ -129,26 +141,30 @@ let shareTimerId = null;
 let shareDeadline = 0;
 let activeShareId = null;
 let shareAbortController = null;
+let activeMode = null;
+let hasBooted = false;
+let renderLoopStarted = false;
 
 function addToGallery(snapshotCanvas) {
-  if (galleryEntries.length >= STRIP_MAX_PHOTOS) return;
+  if (!activeMode || galleryEntries.length >= activeMode.targetPhotos) return;
 
   galleryEntries.push({ canvas: snapshotCanvas, time: Date.now() });
   renderGalleryThumb(snapshotCanvas, galleryEntries.length);
-  galleryCount.textContent = `${galleryEntries.length} / ${STRIP_MAX_PHOTOS}`;
+  galleryCount.textContent = `${galleryEntries.length} / ${activeMode.targetPhotos}`;
   if (galleryEmpty) galleryEmpty.style.display = "none";
 
-  if (galleryEntries.length >= STRIP_MAX_PHOTOS) {
+  if (galleryEntries.length >= activeMode.targetPhotos) {
     showStripComplete();
     beginShareFlow();
   }
 }
 
 function isStripFull() {
-  return galleryEntries.length >= STRIP_MAX_PHOTOS;
+  return Boolean(activeMode && galleryEntries.length >= activeMode.targetPhotos);
 }
 
 function showStripComplete() {
+  if (stripCompleteMsg) stripCompleteMsg.textContent = activeMode.completeMessage;
   if (stripCompleteMsg) stripCompleteMsg.classList.add("visible");
   updateStripDownloadAvailability();
 }
@@ -227,7 +243,7 @@ function downloadPhotoStrip() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `puzzlecam_tira_${Date.now()}.png`;
+    link.download = `${activeMode.downloadPrefix}-${Date.now()}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -248,6 +264,10 @@ function setShareState(state, message = "") {
   shareReady?.classList.toggle("hidden", state !== "ready");
   shareError?.classList.toggle("hidden", state !== "error");
   if (shareErrorText && message) shareErrorText.textContent = message;
+  qrOverlayLoading?.classList.toggle("hidden", state !== "loading");
+  qrOverlayReady?.classList.toggle("hidden", state !== "ready");
+  qrOverlayError?.classList.toggle("hidden", state !== "error");
+  if (qrOverlayErrorText && message) qrOverlayErrorText.textContent = message;
 }
 
 function formatCountdown(milliseconds) {
@@ -259,8 +279,14 @@ function formatCountdown(milliseconds) {
 
 function updateShareCountdown() {
   const remaining = shareDeadline - Date.now();
-  if (shareCountdown) shareCountdown.textContent = formatCountdown(remaining);
-  if (remaining <= 0) resetEverything();
+  if (remaining <= 0) return resetToSelector();
+  const centralPhase = remaining > SHARE_RESET_MS - SHARE_CENTER_MS;
+  qrOverlay?.classList.toggle("hidden", !centralPhase);
+  qrOverlay?.setAttribute("aria-hidden", String(!centralPhase));
+  sharePanel?.classList.toggle("visible", !centralPhase);
+  sharePanel?.setAttribute("aria-hidden", String(centralPhase));
+  gallery?.classList.toggle("gallery--share-phase", !centralPhase);
+  if (!centralPhase && shareCountdown) shareCountdown.textContent = formatCountdown(remaining);
 }
 
 function startShareTimer() {
@@ -279,9 +305,14 @@ function stopShareFlow() {
   shareAbortController = null;
   sharePanel?.classList.remove("visible");
   sharePanel?.setAttribute("aria-hidden", "true");
+  qrOverlay?.classList.add("hidden");
+  qrOverlay?.setAttribute("aria-hidden", "true");
+  gallery?.classList.remove("gallery--share-phase");
   galleryStrip?.classList.remove("hidden");
   newStripBtn?.classList.add("hidden");
-  if (qrCanvas) qrCanvas.getContext("2d").clearRect(0, 0, qrCanvas.width, qrCanvas.height);
+  for (const canvas of [qrCenterCanvas, qrSideCanvas]) {
+    if (canvas) canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  }
 }
 
 async function uploadCurrentStrip(shareId) {
@@ -294,7 +325,8 @@ async function uploadCurrentStrip(shareId) {
   const blob = await canvasToBlob(cloudCanvas, "image/jpeg", CLOUD_JPEG_QUALITY);
   const body = new FormData();
   body.append("strip_id", shareId);
-  body.append("file", blob, `puzzlecam-tira-${shareId}.jpg`);
+  body.append("mode", activeMode.id);
+  body.append("file", blob, `${activeMode.downloadPrefix}-${shareId}.jpg`);
 
   shareAbortController?.abort();
   shareAbortController = new AbortController();
@@ -324,13 +356,19 @@ async function shareCurrentStrip(shareId = activeShareId) {
   try {
     const result = await uploadCurrentStrip(shareId);
     if (shareId !== activeShareId) return;
-    await QRCode.toCanvas(qrCanvas, result.downloadUrl, {
-      width: 240,
+    await Promise.all([QRCode.toCanvas(qrCenterCanvas, result.downloadUrl, {
+      width: 460,
       margin: 2,
       errorCorrectionLevel: "M",
       color: { dark: "#1c1a16", light: "#ffffff" },
-    });
+    }), QRCode.toCanvas(qrSideCanvas, result.downloadUrl, {
+      width: 270,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#1c1a16", light: "#ffffff" },
+    })]);
     setShareState("ready");
+    startShareTimer();
     statusText.textContent = "QR listo — escanea para descargar";
   } catch (error) {
     if (error?.name === "AbortError" || shareId !== activeShareId) return;
@@ -341,19 +379,18 @@ async function shareCurrentStrip(shareId = activeShareId) {
 
 function beginShareFlow() {
   activeShareId = crypto.randomUUID();
-  sharePanel?.classList.add("visible");
-  sharePanel?.setAttribute("aria-hidden", "false");
+  qrOverlay?.classList.remove("hidden");
+  qrOverlay?.setAttribute("aria-hidden", "false");
   galleryStrip?.classList.add("hidden");
   newStripBtn?.classList.remove("hidden");
-  startShareTimer();
   shareCurrentStrip(activeShareId);
 }
 
-function resetEverything() {
+function clearSession() {
   stopShareFlow();
   galleryEntries.length = 0;
   galleryStrip.innerHTML = "";
-  galleryCount.textContent = `0 / ${STRIP_MAX_PHOTOS}`;
+  galleryCount.textContent = `0 / ${activeMode?.targetPhotos ?? 0}`;
   if (galleryEmpty) {
     galleryEmpty.style.display = "block";
     galleryStrip.appendChild(galleryEmpty);
@@ -361,7 +398,13 @@ function resetEverything() {
   hideStripComplete();
   updateStripDownloadAvailability();
   resetPuzzleOnly();
-  statusText.textContent = "todo reiniciado";
+}
+
+function resetToSelector() {
+  clearSession();
+  activeMode = null;
+  experienceSelector?.classList.remove("hidden");
+  statusText.textContent = "elige una experiencia";
 }
 
 function renderGalleryThumb(snapshotCanvas, index) {
@@ -1492,7 +1535,7 @@ function processResults(result) {
 }
 
 function renderLoop() {
-  if (videoEl.readyState >= 2 && handLandmarker) {
+  if (activeMode && videoEl.readyState >= 2 && handLandmarker) {
     drawVideoFrame();
     const nowMs = performance.now();
     const result = handLandmarker.detectForVideo(videoEl, nowMs);
@@ -1536,14 +1579,18 @@ async function boot() {
       await initWebcam();
     }
 
-    handLandmarker = await initHandLandmarker();
+    if (!handLandmarker) handLandmarker = await initHandLandmarker();
 
     settled = true;
     clearTimeout(watchdog);
     loadingOverlay.classList.add("hidden");
     statusText.textContent = "listo";
     showPinchTutorialIfNeeded();
-    requestAnimationFrame(renderLoop);
+    hasBooted = true;
+    if (!renderLoopStarted) {
+      renderLoopStarted = true;
+      requestAnimationFrame(renderLoop);
+    }
   } catch (err) {
     settled = true;
     clearTimeout(watchdog);
@@ -1575,9 +1622,12 @@ if (downloadStripBtn) {
 if (retryShareBtn) {
   retryShareBtn.addEventListener("click", () => shareCurrentStrip());
 }
+if (retryOverlayShareBtn) {
+  retryOverlayShareBtn.addEventListener("click", () => shareCurrentStrip());
+}
 
 if (newStripBtn) {
-  newStripBtn.addEventListener("click", resetEverything);
+  newStripBtn.addEventListener("click", resetToSelector);
 }
 
 if (resetAllBtn) {
@@ -1585,8 +1635,32 @@ if (resetAllBtn) {
     const confirmed = window.confirm(
       "¿Seguro que quieres borrar toda la tira de fotos y empezar de nuevo?"
     );
-    if (confirmed) resetEverything();
+    if (confirmed) resetToSelector();
   });
 }
 
-boot();
+function selectExperience(modeId) {
+  const mode = getExperienceMode(modeId);
+  if (!mode) return;
+  activeMode = mode;
+  galleryTitle.textContent = mode.title;
+  galleryPrivacy.textContent = mode.privacy;
+  galleryCount.textContent = `0 / ${mode.targetPhotos}`;
+  downloadStripBtn.textContent = mode.downloadLabel;
+  experienceSelector?.classList.add("hidden");
+  statusText.textContent = hasBooted ? "listo" : "iniciando cámara…";
+  if (hasBooted) {
+    resetPuzzleOnly();
+    showPinchTutorialIfNeeded();
+  } else {
+    boot();
+  }
+}
+
+document.querySelectorAll("[data-mode]").forEach((button) => {
+  button.addEventListener("click", () => selectExperience(button.dataset.mode));
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && shareDeadline) updateShareCountdown();
+});
