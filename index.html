@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Puzzle Cam — Gesture Capture</title>
+<link rel="icon" href="data:," />
 <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -59,9 +60,39 @@
       <span class="gallery-count" id="galleryCount">0 / 3</span>
     </div>
 
+    <p class="gallery-privacy">
+      Al completar 3 fotos, la tira se sube temporalmente para que puedas descargarla. Se elimina en 24 horas.
+    </p>
+
     <div class="strip-complete-msg" id="stripCompleteMsg">
-      tira completa — descarga o reinicia para seguir
+      tira completa
     </div>
+
+    <section id="sharePanel" class="share-panel" aria-live="polite" aria-hidden="true">
+      <div id="shareLoading" class="share-state">
+        <span class="share-spinner" aria-hidden="true"></span>
+        <strong>Preparando tu QR...</strong>
+        <span>Estamos subiendo la tira de forma temporal.</span>
+      </div>
+
+      <div id="shareReady" class="share-state hidden">
+        <strong>Escanea para descargar</strong>
+        <div class="qr-frame">
+          <canvas id="qrCanvas" aria-label="Código QR para descargar la tira"></canvas>
+        </div>
+        <span>El enlace funciona durante 24 horas.</span>
+      </div>
+
+      <div id="shareError" class="share-state share-state--error hidden">
+        <strong>No pudimos crear el QR</strong>
+        <span id="shareErrorText">Revisa la conexión e inténtalo de nuevo.</span>
+        <button type="button" id="retryShareBtn" class="share-inline-btn">reintentar</button>
+      </div>
+
+      <div class="share-expiry">
+        Nueva tira automática en <strong id="shareCountdown">05:00</strong>
+      </div>
+    </section>
 
     <div id="galleryStrip" class="gallery-strip">
       <div class="gallery-empty" id="galleryEmpty">
@@ -70,7 +101,8 @@
     </div>
 
     <div class="gallery-actions">
-      <button type="button" id="downloadStripBtn" class="gallery-action-btn" disabled>descargar tira</button>
+      <button type="button" id="downloadStripBtn" class="gallery-action-btn" disabled>descargar aquí</button>
+      <button type="button" id="newStripBtn" class="gallery-action-btn gallery-action-btn--primary hidden">nueva tira</button>
       <button type="button" id="resetAllBtn" class="gallery-action-btn gallery-action-btn--danger">reiniciar todo</button>
     </div>
   </aside>

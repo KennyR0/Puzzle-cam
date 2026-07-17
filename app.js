@@ -2,6 +2,14 @@ import {
   FilesetResolver,
   HandLandmarker,
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
+
+let cloudConfig = null;
+try {
+  cloudConfig = (await import("./config.js")).default;
+} catch {
+  // La app sigue funcionando sin nube; config.js se crea a partir de config.example.js.
+}
 
 const LM = {
   WRIST: 0,
@@ -67,6 +75,15 @@ const galleryCount = document.getElementById("galleryCount");
 const downloadStripBtn = document.getElementById("downloadStripBtn");
 const resetAllBtn = document.getElementById("resetAllBtn");
 const stripCompleteMsg = document.getElementById("stripCompleteMsg");
+const sharePanel = document.getElementById("sharePanel");
+const shareLoading = document.getElementById("shareLoading");
+const shareReady = document.getElementById("shareReady");
+const shareError = document.getElementById("shareError");
+const shareErrorText = document.getElementById("shareErrorText");
+const shareCountdown = document.getElementById("shareCountdown");
+const retryShareBtn = document.getElementById("retryShareBtn");
+const newStripBtn = document.getElementById("newStripBtn");
+const qrCanvas = document.getElementById("qrCanvas");
 
 let appState = "tracking";
 
@@ -90,6 +107,14 @@ const shatter = {
 
 const STRIP_MAX_PHOTOS = 3;
 const galleryEntries = [];
+const SHARE_RESET_MS = 5 * 60 * 1000;
+const CLOUD_MAX_WIDTH = 1200;
+const CLOUD_JPEG_QUALITY = 0.88;
+
+let shareTimerId = null;
+let shareDeadline = 0;
+let activeShareId = null;
+let shareAbortController = null;
 
 function addToGallery(snapshotCanvas) {
   if (galleryEntries.length >= STRIP_MAX_PHOTOS) return;
@@ -101,6 +126,7 @@ function addToGallery(snapshotCanvas) {
 
   if (galleryEntries.length >= STRIP_MAX_PHOTOS) {
     showStripComplete();
+    beginShareFlow();
   }
 }
 
@@ -126,10 +152,8 @@ const STRIP_FILE_BORDER = 24;
 const STRIP_FILE_GAP = 16;
 const STRIP_FILE_BG = "#ffffff";
 
-function downloadPhotoStrip() {
-  if (galleryEntries.length === 0) return;
-
-  const entries = galleryEntries;
+function buildPhotoStripCanvas(entries = galleryEntries) {
+  if (entries.length === 0) return null;
   const targetW = entries[0].canvas.width;
   const scaledHeights = entries.map((entry) =>
     Math.round(entry.canvas.height * (targetW / entry.canvas.width))
@@ -156,6 +180,34 @@ function downloadPhotoStrip() {
     cursorY += h + STRIP_FILE_GAP;
   });
 
+  return stripCanvas;
+}
+
+function canvasToBlob(sourceCanvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    sourceCanvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("No se pudo generar la imagen de la tira."));
+    }, type, quality);
+  });
+}
+
+function buildCloudStripCanvas() {
+  const source = buildPhotoStripCanvas();
+  if (!source || source.width <= CLOUD_MAX_WIDTH) return source;
+
+  const scale = CLOUD_MAX_WIDTH / source.width;
+  const resized = document.createElement("canvas");
+  resized.width = CLOUD_MAX_WIDTH;
+  resized.height = Math.round(source.height * scale);
+  resized.getContext("2d").drawImage(source, 0, 0, resized.width, resized.height);
+  return resized;
+}
+
+function downloadPhotoStrip() {
+  const stripCanvas = buildPhotoStripCanvas();
+  if (!stripCanvas) return;
+
   stripCanvas.toBlob((blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -169,7 +221,122 @@ function downloadPhotoStrip() {
   }, "image/png");
 }
 
+function hasCloudConfig() {
+  return Boolean(
+    cloudConfig?.projectUrl &&
+    cloudConfig?.publishableKey &&
+    cloudConfig?.uploadToken
+  );
+}
+
+function setShareState(state, message = "") {
+  shareLoading?.classList.toggle("hidden", state !== "loading");
+  shareReady?.classList.toggle("hidden", state !== "ready");
+  shareError?.classList.toggle("hidden", state !== "error");
+  if (shareErrorText && message) shareErrorText.textContent = message;
+}
+
+function formatCountdown(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function updateShareCountdown() {
+  const remaining = shareDeadline - Date.now();
+  if (shareCountdown) shareCountdown.textContent = formatCountdown(remaining);
+  if (remaining <= 0) resetEverything();
+}
+
+function startShareTimer() {
+  clearInterval(shareTimerId);
+  shareDeadline = Date.now() + SHARE_RESET_MS;
+  updateShareCountdown();
+  shareTimerId = setInterval(updateShareCountdown, 1000);
+}
+
+function stopShareFlow() {
+  clearInterval(shareTimerId);
+  shareTimerId = null;
+  shareDeadline = 0;
+  activeShareId = null;
+  shareAbortController?.abort();
+  shareAbortController = null;
+  sharePanel?.classList.remove("visible");
+  sharePanel?.setAttribute("aria-hidden", "true");
+  galleryStrip?.classList.remove("hidden");
+  newStripBtn?.classList.add("hidden");
+  if (qrCanvas) qrCanvas.getContext("2d").clearRect(0, 0, qrCanvas.width, qrCanvas.height);
+}
+
+async function uploadCurrentStrip(shareId) {
+  if (!hasCloudConfig()) {
+    throw new Error("Configura Supabase en config.js para activar el QR.");
+  }
+
+  const cloudCanvas = buildCloudStripCanvas();
+  if (!cloudCanvas) throw new Error("La tira está vacía.");
+  const blob = await canvasToBlob(cloudCanvas, "image/jpeg", CLOUD_JPEG_QUALITY);
+  const body = new FormData();
+  body.append("strip_id", shareId);
+  body.append("file", blob, `puzzlecam-tira-${shareId}.jpg`);
+
+  shareAbortController?.abort();
+  shareAbortController = new AbortController();
+  const projectUrl = cloudConfig.projectUrl.replace(/\/$/, "");
+  const response = await fetch(`${projectUrl}/functions/v1/upload-strip`, {
+    method: "POST",
+    headers: {
+      apikey: cloudConfig.publishableKey,
+      "x-puzzlecam-token": cloudConfig.uploadToken,
+    },
+    body,
+    signal: shareAbortController.signal,
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || "La subida temporal falló.");
+  }
+  if (!payload.downloadUrl) throw new Error("El servidor no devolvió un enlace de descarga.");
+  return payload;
+}
+
+async function shareCurrentStrip(shareId = activeShareId) {
+  if (!shareId || shareId !== activeShareId) return;
+  setShareState("loading");
+
+  try {
+    const result = await uploadCurrentStrip(shareId);
+    if (shareId !== activeShareId) return;
+    await QRCode.toCanvas(qrCanvas, result.downloadUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#1c1a16", light: "#ffffff" },
+    });
+    setShareState("ready");
+    statusText.textContent = "QR listo — escanea para descargar";
+  } catch (error) {
+    if (error?.name === "AbortError" || shareId !== activeShareId) return;
+    setShareState("error", error?.message || "Revisa la conexión e inténtalo de nuevo.");
+    statusText.textContent = "no se pudo crear el QR";
+  }
+}
+
+function beginShareFlow() {
+  activeShareId = crypto.randomUUID();
+  sharePanel?.classList.add("visible");
+  sharePanel?.setAttribute("aria-hidden", "false");
+  galleryStrip?.classList.add("hidden");
+  newStripBtn?.classList.remove("hidden");
+  startShareTimer();
+  shareCurrentStrip(activeShareId);
+}
+
 function resetEverything() {
+  stopShareFlow();
   galleryEntries.length = 0;
   galleryStrip.innerHTML = "";
   galleryCount.textContent = `0 / ${STRIP_MAX_PHOTOS}`;
@@ -1414,6 +1581,14 @@ if (pinchTutorialSkip) {
 if (downloadStripBtn) {
   downloadStripBtn.addEventListener("click", downloadPhotoStrip);
   updateStripDownloadAvailability();
+}
+
+if (retryShareBtn) {
+  retryShareBtn.addEventListener("click", () => shareCurrentStrip());
+}
+
+if (newStripBtn) {
+  newStripBtn.addEventListener("click", resetEverything);
 }
 
 if (resetAllBtn) {

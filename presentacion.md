@@ -47,7 +47,7 @@ Todo el resto — dibujar el puzzle, cortar la foto en piezas, aplicar el filtro
 
 - **Cero fricción:** no hay que instalar apps, crear cuentas ni tocar superficies (ideal para stands, ferias, eventos con mucha gente).
 - **Corre en cualquier laptop con cámara** y un navegador moderno (Chrome/Edge recomendado).
-- **Toda la IA es local:** nada de tu cámara se sube a ningún servidor; la privacidad está resuelta por diseño.
+- **La IA sigue siendo local:** el video nunca se transmite. Solo la tira terminada se sube temporalmente cuando se completa, para que el visitante pueda descargarla mediante QR.
 - **Es lúdico:** combina algo técnico (seguimiento de manos con IA) con algo tangible y divertido (armar un rompecabezas con las manos).
 - **Código abierto (MIT):** cualquiera puede clonarlo, modificarlo y usarlo libremente.
 
@@ -66,13 +66,13 @@ Todo el resto — dibujar el puzzle, cortar la foto en piezas, aplicar el filtro
 ## Preguntas frecuentes del público
 
 **¿Sube mis fotos a internet?**
-No. La foto se procesa y se guarda solo en la memoria del navegador, en esa sesión. Si cierras o recargas la página, se pierde (a menos que la hayas descargado).
+El video y el reconocimiento de manos nunca salen del computador. Al completar las 3 fotos, únicamente la tira final se sube a un almacenamiento privado; el enlace vence en 24 horas y el archivo se elimina automáticamente.
 
 **¿Funciona en celular?**
 Está pensado para escritorio/laptop con cámara web. En celular el soporte es limitado por ahora.
 
 **¿Necesita internet?**
-Solo la primera vez, para descargar el modelo de IA (~10MB). Después de eso podría funcionar sin conexión, aunque en la versión actual las librerías se cargan siempre desde un CDN.
+Sí. La app descarga el modelo de IA y las librerías desde un CDN, y necesita conexión para crear el enlace temporal del QR. Si falla la red, la tira todavía puede descargarse en el computador.
 
 **¿Puedo quedarme con la foto?**
-Sí, al completar la tira (3 fotos) se puede descargar como una sola imagen PNG.
+Sí. Al completar la tira puedes escanear el QR para descargar un JPEG en tu teléfono o guardar el PNG original desde el computador.

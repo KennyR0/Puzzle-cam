@@ -3,3 +3,6 @@ Thumbs.db
 .vscode/
 node_modules/
 .env
+config.js
+supabase/.env.local
+supabase/.temp/

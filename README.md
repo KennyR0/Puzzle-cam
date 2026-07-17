@@ -74,7 +74,9 @@ Puzzle/
 3. La foto se divide en un puzzle 3x3 con filtro de fotomatón en blanco y negro
 4. Reorganiza las piezas con gestos de pinch
 5. Al completarlo, cierra el puño para guardar en la tira con animación de fragmentación
-6. Descarga la tira completa cuando tengas 3 puzzles guardados
+6. Al completar 3 puzzles, escanea el QR para descargar la tira en tu teléfono o usa la descarga local
+
+La copia compartida mediante QR se almacena de forma privada en Supabase. Su enlace vence a las 24 horas y el archivo se elimina automáticamente.
 
 ---
 
@@ -86,6 +88,8 @@ Puzzle/
 - **CSS Custom Properties** — theming y layout
 
 Todas las dependencias externas se cargan por CDN. No se requiere ninguna instalación adicional.
+
+Para activar el QR, sigue [SUPABASE_SETUP.md](SUPABASE_SETUP.md). Sin `config.js`, la captura y la descarga local siguen funcionando y el panel muestra una opción para configurar la nube.
 
 ---
 

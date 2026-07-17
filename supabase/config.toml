@@ -1,0 +1,7 @@
+project_id = "puzzle-cam"
+
+[functions.upload-strip]
+verify_jwt = false
+
+[functions.cleanup-strips]
+verify_jwt = false
